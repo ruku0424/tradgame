@@ -10,7 +10,8 @@ header{background:var(--ink);color:#fff;padding:calc(10px + env(safe-area-inset-
 header b{font-size:22px;color:var(--gold);margin-right:12px}
 main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:20px;padding:12px 16px 24px;max-width:1200px;margin:auto}
 section,#join{background:var(--paper);border:4px solid var(--ink);box-shadow:6px 6px 0 #1b1f3b66;padding:12px;min-width:0;overflow-x:auto}
-#join{max-width:520px;margin:12px auto}
+#join,#lobby{max-width:520px;margin:12px auto}
+@media(max-width:560px){#join,#lobby{margin:12px 8px}}
 h2{font-size:18px;margin:0 0 8px;border-bottom:4px dotted var(--ink)}
 table{width:100%;border-collapse:collapse;text-align:center}
 td,th{border:2px solid var(--ink);padding:4px}th{background:var(--sand)}
@@ -29,7 +30,7 @@ button:active{transform:translate(3px,3px);box-shadow:none}
 <header><b>무역 항해</b> <span id="top"></span></header>
 <div id="msg"></div>
 <div id="join"><input id="name" placeholder="우리 나라 이름" maxlength="12"><input id="seed" placeholder="지역 시드 (비우면 자동)" maxlength="30"><button onclick="join()">입장하기</button>
-<p id="where"></p><button onclick="location.search='?room='+Math.random().toString(36).slice(2,8)">친구끼리 새 방 만들기</button></div>
+<p id="where"></p><input id="newroom" placeholder="새 방 이름 (비우면 자동)" maxlength="12"><button onclick="create()">새 방 만들기</button></div>
 <main id="game" hidden>
 <section><h2>우리 나라</h2><div id="mine"></div>
 <p>일꾼 10명 배치 (라운드당 1번)</p><div id="alloc"></div><button onclick="produce()">생산하기</button></section>
@@ -43,6 +44,7 @@ button:active{transform:translate(3px,3px);box-shadow:none}
 </div><div id="offers"></div></section>
 <section><h2>대화</h2><div id="chat"></div><input id="text" placeholder="협상 메시지" onkeydown="if(event.key=='Enter'&&!event.isComposing)talk()"><button onclick="talk()">보내기</button></section>
 </main>
+<section id="lobby"><h2>로비: 열린 방</h2><div id="rooms">불러오는 중</div></section>
 <script>
 const G=["쌀","옷","기계","석유"], $=id=>document.getElementById(id);
 const room=new URLSearchParams(location.search).get('room')||'public';
@@ -80,11 +82,22 @@ function draw(){
   html('offers',S.offers.map(o=>`<p>${nm(o.from)} → ${nm(o.to)}: ${o.kind==='route'?o.mode+' 연결':`${o.give} ${o.n}개를 주고 ${o.get} ${o.m}개를 받기 (${o.mode})`}<br>${o.to===S.me?`<button onclick="send({type:'accept',id:'${o.id}'})">수락</button>`:''}<button onclick="send({type:'reject',id:'${o.id}'})">${o.to===S.me?'거절':'취소'}</button></p>`).join(''));
   html('chat',S.chats.filter(c=>c.from===to||c.to===to).map(c=>`<div><b>${nm(c.from)}</b> ${esc(c.text)}</div>`).join(''));
 }
+function create(){
+  const code=$('newroom').value.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')||Math.random().toString(36).slice(2,8);
+  location.search='?room='+encodeURIComponent(code);
+}
+async function lobby(){
+  try{
+    const list=await (await fetch('/rooms')).json();
+    html('rooms',list.map(r=>`<p><b>${esc(r.code)}</b> ${r.count}명 ${r.code===room?'(지금 이 방)':`<button onclick="location.search='?room=${encodeURIComponent(r.code)}'">들어가기</button>`}</p>`).join('')||'<p>열린 방이 없어요. 새 방을 만들어 보세요.</p>');
+  }catch(e){html('rooms','<p>방 목록을 불러오지 못했어요.</p>')}
+}
+setInterval(lobby,5000); lobby();
 async function poll(){
   if(!token)return;
   try{S=await (await fetch('/state?room='+encodeURIComponent(room)+'&token='+token)).json()}catch(e){$('msg').textContent='서버 연결이 끊겼습니다.';return}
   $('join').hidden=!!S.me; $('game').hidden=!S.me; draw();
 }
-$('where').textContent=room==='public'?'지금은 누구나 들어오는 공개 방입니다.':'친구 초대 링크: '+location.href;
+$('where').textContent=room==='public'?'지금은 누구나 들어오는 공개 방입니다.':'방에 입장하면 로비에 표시됩니다. 초대 링크: '+location.href;
 setInterval(poll,2000); poll();
 </script></html>
