@@ -3,6 +3,7 @@
 <title>무역 항해</title>
 <link href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css" rel="stylesheet">
 <style>
+#left,#trade{display:grid;gap:20px;align-content:start;min-width:0}#tabs{display:flex;gap:8px}
 :root{--ink:#1b1f3b;--sea:#3b7dd8;--sand:#fff1c9;--paper:#fffdf4;--coral:#e4572e;--gold:#ffc43d;color-scheme:light}
 *{box-sizing:border-box}
 body{margin:0;background:var(--sea) conic-gradient(#4589e0 25%,transparent 0 50%,#4589e0 0 75%,transparent 0) 0 0/16px 16px;color:var(--ink);font:14px/1.7 'Galmuri11',monospace;-webkit-font-smoothing:none;padding-bottom:env(safe-area-inset-bottom)}
@@ -32,17 +33,22 @@ button:active{transform:translate(3px,3px);box-shadow:none}
 <div id="join"><input id="name" placeholder="우리 나라 이름" maxlength="12"><input id="seed" placeholder="지역 시드 (비우면 자동)" maxlength="30"><button onclick="join()">입장하기</button>
 <p id="where"></p><input id="newroom" placeholder="새 방 이름 (비우면 자동)" maxlength="12"><button onclick="create()">새 방 만들기</button></div>
 <main id="game" hidden>
-<section><h2>우리 나라</h2><div id="mine"></div>
-<p>일꾼 10명 배치 (라운드당 1번)</p><div id="alloc"></div><button onclick="produce()">생산하기</button></section>
-<section><h2>접속 중인 나라</h2><div id="list"></div><div id="ships"></div></section>
-<section><h2>협상</h2>상대 <select id="to" onchange="draw()"></select><div id="table"></div>
-<div id="deal">
-<p>내가 <select id="give"></select><input id="n" type="number" min="1" value="10">개 주고<br>
+<div id="left">
+<nav id="tabs"><button onclick="show('home')">우리 나라</button><button onclick="show('up')">업그레이드</button></nav>
+<section id="home"><h2>우리 나라</h2><div id="mine"></div>
+<p id="labor"></p><div id="alloc"></div><button onclick="produce()">생산하기</button><div id="sell"></div></section>
+<section id="up" hidden><h2>업그레이드</h2><div id="upinfo"></div></section>
+<div id="trade" hidden>
+<section><h2 id="who"></h2><button onclick="show('home')">거래 끝내기</button><div id="table"></div>
+<h2>물건 교환</h2><p>내가 <select id="give"></select><input id="n" type="number" min="1" value="10">개 주고<br>
 <select id="get"></select><input id="m" type="number" min="1" value="10">개 받기<br>
 운송 <select id="mode"></select><button onclick="offer()">제안하기</button></p>
 <button onclick="route('차')">차 통행 합의 요청 (20골드)</button><button onclick="route('철도')">철도 건설 요청 (60골드)</button>
-</div><div id="offers"></div></section>
+<h2>기술 사기</h2><p><select id="tg"></select><input id="price" type="number" min="1" value="10">골드에 <button onclick="buy()">사겠다고 제안</button></p>
+<div id="offers"></div></section>
 <section><h2>대화</h2><div id="chat"></div><input id="text" placeholder="협상 메시지" onkeydown="if(event.key=='Enter'&&!event.isComposing)talk()"><button onclick="talk()">보내기</button></section>
+</div></div>
+<section><h2>접속 중인 나라</h2><div id="list"></div><div id="ships"></div></section>
 </main>
 <section id="lobby"><h2>로비: 열린 방</h2><div id="rooms">불러오는 중</div></section>
 <script>
@@ -52,7 +58,7 @@ let token=sessionStorage.getItem('t_'+room), S=null;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function html(id,h){const e=$(id); if(e._h!==h){e._h=h;e.innerHTML=h}}
 const opts=a=>a.map(x=>`<option>${x}</option>`).join('');
-$('give').innerHTML=$('get').innerHTML=opts(G);
+$('tg').innerHTML=$('give').innerHTML=$('get').innerHTML=opts(G);
 $('alloc').innerHTML=G.map((g,i)=>`${g} <input type="number" id="a${i}" min="0" max="10" value="0"> `).join('');
 async function send(d){
   const r=await (await fetch('/act',{method:'POST',body:JSON.stringify({token,room,...d})})).json();
@@ -60,26 +66,43 @@ async function send(d){
 }
 async function join(){const r=await send({type:'join',name:$('name').value,seed:$('seed').value}); if(r.token){token=r.token;sessionStorage.setItem('t_'+room,token);poll()}}
 const produce=()=>send({type:'produce',alloc:Object.fromEntries(G.map((g,i)=>[g,$('a'+i).value||0]))});
-const offer=()=>send({type:'offer',to:$('to').value,give:$('give').value,n:$('n').value,get:$('get').value,m:$('m').value,mode:$('mode').value});
-const route=mode=>send({type:'route',to:$('to').value,mode});
-function talk(){send({type:'chat',to:$('to').value,text:$('text').value});$('text').value=''}
+let mode_='home', to='', seen={};
+function show(v,id){mode_=v; if(id)to=id; draw(); $('left').scrollIntoView()}
+const buy=()=>send({type:'tech',to,good:$('tg').value,price:$('price').value});
+const counter=id=>send({type:'counter',id,price:$('c'+id).value});
+const offer=()=>send({type:'offer',to,give:$('give').value,n:$('n').value,get:$('get').value,m:$('m').value,mode:$('mode').value});
+const route=mode=>send({type:'route',to,mode});
+function talk(){send({type:'chat',to,text:$('text').value});$('text').value=''}
 const nm=id=>esc((S.players.find(p=>p.id===id)||{}).name||'');
 function draw(){
   if(!S||!S.me)return;
   const m=S.mine;
   html('top',`${esc(m.name)} (${m.region}) | ${S.round}라운드, 다음까지 ${S.left}초 | 방: ${esc(room)}`);
-  html('mine',`<table><tr><th></th>${G.map(g=>`<th>${g}</th>`).join('')}</tr><tr><th>1명당 생산</th>${G.map(g=>`<td>${m.table[g]}</td>`).join('')}</tr><tr><th>재고</th>${G.map(g=>`<td>${m.stock[g]}</td>`).join('')}</tr></table>골드 ${m.gold} / ${m.made?'이번 라운드 생산 완료':'아직 생산 전'}`);
+  const row=(name,o)=>`<tr><th>${name}</th>${G.map(g=>`<td>${o[g]}</td>`).join('')}</tr>`;
+  const head=`<tr><th></th>${G.map(g=>`<th>${g}</th>`).join('')}</tr>`;
+  const free=S.workers-m.used;
+  html('mine',`<table>${head}${row('1명당 생산',m.table)}${row('기술',m.tech)}${row('재고',m.stock)}</table>골드 ${m.gold} / 인구(노동력) ${S.workers}`);
+  html('labor',`남은 노동력 ${free}명 (생산은 라운드당 1번) ${m.made?'- 생산 완료':''}`);
+  html('sell','<p>팔기 (10개 단위, 기술이 높을수록 비싸요)<br>'+G.map(g=>`<button onclick="send({type:'sell',good:'${g}'})">${g} +${1+m.tech[g]}골드</button>`).join('')+'</p>');
+  html('upinfo',`<p>골드 ${m.gold} / 노동력 ${S.workers} (남음 ${free})</p><h2>인구</h2><p>${S.popCost?`<button onclick="send({type:'pop'})">노동력 +2 (${S.popCost}골드)</button>`:'최고 단계입니다.'}</p><h2>기술</h2><p>기술은 더 높은 나라에게서 흥정으로만 살 수 있어요. 거래 화면의 기술 사기를 이용하세요.</p><table><tr><th>다음 단계</th><th>최저가</th><th>노동력</th></tr>${S.techMin.map((p,i)=>`<tr><td>${i+1}</td><td>${p}골드</td><td>${S.techWork[i]}명</td></tr>`).join('')}</table>`);
   const others=S.players.filter(p=>p.id!==S.me);
-  html('list','<table><tr><th>나라</th><th>세트</th><th>골드</th><th></th></tr>'+S.players.map(p=>`<tr><td>${esc(p.name)}<br><small>${p.region}</small></td><td>${p.sets}</td><td>${p.gold}</td><td>${p.id===S.me?'우리':S.tables[p.id]?'협상 가능':`<button onclick="send({type:'request',to:'${p.id}'})">${S.requests.includes(p.id)?'요청 수락':'협상 요청'}</button>`}</td></tr>`).join('')+'</table>'+(others.length?'':'<p>아직 다른 유저가 없어요. 친구에게 이 주소를 보내 주세요.<br>'+esc(location.href)+'</p>'));
+  const mark=id=>(S.offers.some(o=>(o.from===id||o.to===id)&&(o.by||o.from)===id)?' 새 제안!':'')+(S.chats.filter(c=>c.from===id).length>(seen[id]||0)?' 새 대화!':'');
+  html('list','<table><tr><th>나라</th><th>세트</th><th>골드</th><th></th></tr>'+S.players.map(p=>`<tr><td>${esc(p.name)}<br><small>${p.region}</small></td><td>${p.sets}</td><td>${p.gold}</td><td>${p.id===S.me?'우리':S.tables[p.id]?`<button onclick="show('trade','${p.id}')">거래하기</button><br><small>${mark(p.id)}</small>`:`<button onclick="send({type:'request',to:'${p.id}'})">${S.requests.includes(p.id)?'요청 수락':'협상 요청'}</button>`}</td></tr>`).join('')+'</table>'+(others.length?'':'<p>아직 다른 유저가 없어요. 친구에게 이 주소를 보내 주세요.<br>'+esc(location.href)+'</p>'));
   html('ships',S.ships.map(s=>`<div>${s.good} ${s.qty}개 도착까지 ${s.left}초</div>`).join(''));
-  const sel=$('to'), old=sel.value;
-  html('to',others.filter(p=>S.tables[p.id]).map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(''));
-  if([...sel.options].some(o=>o.value===old))sel.value=old;
-  const to=sel.value, t=S.tables[to]; $('deal').hidden=!t;
-  html('table',t?`<table><tr><th>1명당 생산</th>${G.map(g=>`<th>${g}</th>`).join('')}</tr><tr><th>우리</th>${G.map(g=>`<td>${m.table[g]}</td>`).join('')}</tr><tr><th>${nm(to)}</th>${G.map(g=>`<td>${t[g]}</td>`).join('')}</tr></table>`:'<p>나라 목록에서 협상 요청을 보내고, 상대가 수락하면 생산표가 공개됩니다.</p>');
+  if(mode_==='trade'&&!S.tables[to])mode_='home';
+  for(const v of ['home','up','trade'])$(v).hidden=v!==mode_;
+  if(mode_!=='trade')return;
+  const t=S.tables[to];
+  seen[to]=S.chats.filter(c=>c.from===to).length;
+  html('who',`${nm(to)}와(과) 거래`);
+  html('table',`<table>${head}${row('우리 생산',m.table)}${row(nm(to)+' 생산',t)}${row('우리 기술',m.tech)}${row(nm(to)+' 기술',S.techs[to])}</table>`);
   const md=$('mode'), was=md.value;
   html('mode',opts(['배','비행기',...S.routes.filter(r=>r[0]===to).map(r=>r[1])])); if(was)md.value=was; if(!md.value)md.value='배';
-  html('offers',S.offers.map(o=>`<p>${nm(o.from)} → ${nm(o.to)}: ${o.kind==='route'?o.mode+' 연결':`${o.give} ${o.n}개를 주고 ${o.get} ${o.m}개를 받기 (${o.mode})`}<br>${o.to===S.me?`<button onclick="send({type:'accept',id:'${o.id}'})">수락</button>`:''}<button onclick="send({type:'reject',id:'${o.id}'})">${o.to===S.me?'거절':'취소'}</button></p>`).join(''));
+  const text=o=>o.kind==='route'?o.mode+' 연결':o.kind==='tech'?`${o.good} 기술을 ${o.price}골드에 ${o.from===S.me?'우리가':'상대가'} 사기`:`${o.give} ${o.n}개를 주고 ${o.get} ${o.m}개를 받기 (${o.mode})`;
+  const typing=document.activeElement&&$('offers').contains(document.activeElement);
+  if(!typing)html('offers',S.offers.filter(o=>o.from===to||o.to===to).map(o=>{
+    const mineTurn=(o.by||o.from)!==S.me;
+    return `<p>${nm(o.by||o.from)}의 제안: ${text(o)}<br>${mineTurn?`<button onclick="send({type:'accept',id:'${o.id}'})">수락</button>`:''}<button onclick="send({type:'reject',id:'${o.id}'})">${mineTurn?'거절':'취소'}</button>${mineTurn&&o.kind==='tech'?`<br><input type="number" min="1" id="c${o.id}" value="${o.price}"><button onclick="counter('${o.id}')">다른 가격 부르기</button>`:''}</p>`}).join(''));
   html('chat',S.chats.filter(c=>c.from===to||c.to===to).map(c=>`<div><b>${nm(c.from)}</b> ${esc(c.text)}</div>`).join(''));
 }
 function create(){
