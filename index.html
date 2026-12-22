@@ -1,0 +1,78 @@
+<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>무역 항해</title>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#e6eef1;color:#14324a;font:16px/1.6 'Gowun Dodum',sans-serif}
+header{background:#14324a;color:#fff;padding:12px 20px;border-bottom:6px solid #e0a100}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;padding:16px}
+section{background:#fff;border-top:3px solid #1f6f8b;padding:12px 16px;min-width:0}
+h2{font-size:18px;margin:0 0 8px}table{width:100%;border-collapse:collapse;text-align:center}
+td,th{border:1px solid #b8ccd4;padding:4px}
+input,select,button{font:inherit;padding:4px 8px;margin:2px}input[type=number]{width:4.5em}
+button{background:#1f6f8b;color:#fff;border:0;cursor:pointer}
+#chat{height:160px;overflow:auto;border:1px solid #b8ccd4;padding:6px}
+[hidden]{display:none!important}#msg{color:#c8452d;padding:0 20px;min-height:1.6em}
+</style>
+<header><b>무역 항해</b> <span id="top"></span></header>
+<div id="msg"></div>
+<div id="join" style="padding:20px"><input id="name" placeholder="우리 나라 이름" maxlength="12"><input id="seed" placeholder="지역 시드 (비우면 자동)" maxlength="30"><button onclick="join()">입장하기</button>
+<p id="where"></p><button onclick="location.search='?room='+Math.random().toString(36).slice(2,8)">친구끼리 새 방 만들기</button></div>
+<main id="game" hidden>
+<section><h2>우리 나라</h2><div id="mine"></div>
+<p>일꾼 10명 배치 (라운드당 1번)</p><div id="alloc"></div><button onclick="produce()">생산하기</button></section>
+<section><h2>나라 목록</h2><div id="list"></div><div id="ships"></div></section>
+<section><h2>협상</h2>상대 <select id="to" onchange="draw()"></select><div id="table"></div>
+<div id="deal">
+<p>내가 <select id="give"></select><input id="n" type="number" min="1" value="10">개 주고<br>
+<select id="get"></select><input id="m" type="number" min="1" value="10">개 받기<br>
+운송 <select id="mode"></select><button onclick="offer()">제안하기</button></p>
+<button onclick="route('차')">차 통행 합의 요청 (20골드)</button><button onclick="route('철도')">철도 건설 요청 (60골드)</button>
+</div><div id="offers"></div></section>
+<section><h2>대화</h2><div id="chat"></div><input id="text" placeholder="협상 메시지" onkeydown="if(event.key=='Enter'&&!event.isComposing)talk()"><button onclick="talk()">보내기</button></section>
+</main>
+<script>
+const G=["쌀","옷","기계","석유"], $=id=>document.getElementById(id);
+const room=new URLSearchParams(location.search).get('room')||'public';
+let token=sessionStorage.getItem('t_'+room), S=null;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function html(id,h){const e=$(id); if(e._h!==h){e._h=h;e.innerHTML=h}}
+const opts=a=>a.map(x=>`<option>${x}</option>`).join('');
+$('give').innerHTML=$('get').innerHTML=opts(G);
+$('alloc').innerHTML=G.map((g,i)=>`${g} <input type="number" id="a${i}" min="0" max="10" value="0"> `).join('');
+async function send(d){
+  const r=await (await fetch('/act',{method:'POST',body:JSON.stringify({token,room,...d})})).json();
+  $('msg').textContent=r.error||''; await poll(); return r;
+}
+async function join(){const r=await send({type:'join',name:$('name').value,seed:$('seed').value}); if(r.token){token=r.token;sessionStorage.setItem('t_'+room,token);poll()}}
+const produce=()=>send({type:'produce',alloc:Object.fromEntries(G.map((g,i)=>[g,$('a'+i).value||0]))});
+const offer=()=>send({type:'offer',to:$('to').value,give:$('give').value,n:$('n').value,get:$('get').value,m:$('m').value,mode:$('mode').value});
+const route=mode=>send({type:'route',to:$('to').value,mode});
+function talk(){send({type:'chat',to:$('to').value,text:$('text').value});$('text').value=''}
+const nm=id=>esc((S.players.find(p=>p.id===id)||{}).name||'');
+function draw(){
+  if(!S||!S.me)return;
+  const m=S.mine;
+  html('top',`${esc(m.name)} (${m.region}) | ${S.round}라운드, 다음까지 ${S.left}초 | 방: ${esc(room)}`);
+  html('mine',`<table><tr><th></th>${G.map(g=>`<th>${g}</th>`).join('')}</tr><tr><th>1명당 생산</th>${G.map(g=>`<td>${m.table[g]}</td>`).join('')}</tr><tr><th>재고</th>${G.map(g=>`<td>${m.stock[g]}</td>`).join('')}</tr></table>골드 ${m.gold} / ${m.made?'이번 라운드 생산 완료':'아직 생산 전'}`);
+  const others=S.players.filter(p=>p.id!==S.me);
+  html('list','<table><tr><th>나라</th><th>세트</th><th>골드</th><th></th></tr>'+S.players.map(p=>`<tr><td>${esc(p.name)}<br><small>${p.region}</small></td><td>${p.sets}</td><td>${p.gold}</td><td>${p.id===S.me?'우리':S.tables[p.id]?'협상 가능':`<button onclick="send({type:'request',to:'${p.id}'})">${S.requests.includes(p.id)?'요청 수락':'협상 요청'}</button>`}</td></tr>`).join('')+'</table>');
+  html('ships',S.ships.map(s=>`<div>${s.good} ${s.qty}개 도착까지 ${s.left}초</div>`).join(''));
+  const sel=$('to'), old=sel.value;
+  html('to',others.filter(p=>S.tables[p.id]).map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(''));
+  if([...sel.options].some(o=>o.value===old))sel.value=old;
+  const to=sel.value, t=S.tables[to]; $('deal').hidden=!t;
+  html('table',t?`<table><tr><th>1명당 생산</th>${G.map(g=>`<th>${g}</th>`).join('')}</tr><tr><th>우리</th>${G.map(g=>`<td>${m.table[g]}</td>`).join('')}</tr><tr><th>${nm(to)}</th>${G.map(g=>`<td>${t[g]}</td>`).join('')}</tr></table>`:'<p>나라 목록에서 협상 요청을 보내고, 상대가 수락하면 생산표가 공개됩니다.</p>');
+  const md=$('mode'), was=md.value;
+  html('mode',opts(['배','비행기',...S.routes.filter(r=>r[0]===to).map(r=>r[1])])); if(was)md.value=was; if(!md.value)md.value='배';
+  html('offers',S.offers.map(o=>`<p>${nm(o.from)} → ${nm(o.to)}: ${o.kind==='route'?o.mode+' 연결':`${o.give} ${o.n}개를 주고 ${o.get} ${o.m}개를 받기 (${o.mode})`}<br>${o.to===S.me?`<button onclick="send({type:'accept',id:'${o.id}'})">수락</button>`:''}<button onclick="send({type:'reject',id:'${o.id}'})">${o.to===S.me?'거절':'취소'}</button></p>`).join(''));
+  html('chat',S.chats.filter(c=>c.from===to||c.to===to).map(c=>`<div><b>${nm(c.from)}</b> ${esc(c.text)}</div>`).join(''));
+}
+async function poll(){
+  if(!token)return;
+  try{S=await (await fetch('/state?room='+encodeURIComponent(room)+'&token='+token)).json()}catch(e){$('msg').textContent='서버 연결이 끊겼습니다.';return}
+  $('join').hidden=!!S.me; $('game').hidden=!S.me; draw();
+}
+$('where').textContent=room==='public'?'지금은 누구나 들어오는 공개 방입니다.':'친구 초대 링크: '+location.href;
+setInterval(poll,2000); poll();
+</script></html>

@@ -1,0 +1,221 @@
+import { DurableObject } from "cloudflare:workers";
+
+const GOODS = ["쌀", "옷", "기계", "석유"], WORKERS = 10, ROUND = 90;
+const MODES = { "배": [6, 45], "비행기": [20, 0], "차": [2, 20], "철도": [0, 5] }; // [운송비, 도착 초]
+const BUILD = { "차": 20, "철도": 60 };
+const REGIONS = { "평야": "쌀", "방직 도시": "옷", "공업 지대": "기계", "사막 유전": "석유" };
+
+const need = (ok, msg) => { if (!ok) throw new Error("!" + msg); };
+const has = (o, k) => Object.hasOwn(o, k);
+const pair = (a, b) => [a, b].sort().join("|");
+const now = () => Date.now() / 1000;
+const num = (v, low) => {
+  const n = Number(v);
+  need(Number.isInteger(n) && n >= low && n <= 100000, "수량을 확인해 주세요.");
+  return n;
+};
+function seeded(text) { // 같은 시드 = 같은 결과
+  let a = 2166136261;
+  for (const c of text) a = Math.imul(a ^ c.codePointAt(0), 16777619);
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function addCountry(S, name, ai, seed) {
+  const names = Object.keys(REGIONS), used = Object.values(S.players).map(p => p.region);
+  const count = r => used.filter(u => u === r).length;
+  const rng = seed ? seeded(seed) : Math.random;
+  const pool = seed ? names : names.filter(r => count(r) === Math.min(...names.map(count)));
+  const region = pool[Math.floor(rng() * pool.length)], main = REGIONS[region];
+  const table = {}, stock = {};
+  for (const g of GOODS) {
+    table[g] = g === main ? 6 + Math.floor(rng() * 4) : 1 + Math.floor(rng() * 5);
+    stock[g] = g === main ? 30 : 0;
+  }
+  const token = crypto.randomUUID();
+  S.players[++S.next] = { token, name, ai, region, gold: 60, made: false, table, stock };
+  return token;
+}
+
+function aiProduce(S) {
+  for (const p of Object.values(S.players)) {
+    if (!p.ai || p.made) continue;
+    for (const g of GOODS) p.stock[g] += p.table[g] * (g === REGIONS[p.region] ? 4 : 2);
+    p.made = true;
+  }
+}
+
+function newRoom() {
+  const S = { next: 0, round: 1, until: now() + ROUND, players: {}, links: [], requests: [],
+              routes: [], offers: {}, chats: [], ships: [] };
+  for (const n of "ABC") addCountry(S, `AI ${n}국`, true);
+  aiProduce(S);
+  return S;
+}
+
+function act(S, d) {
+  const P = S.players;
+  if (d.type === "join") {
+    const name = String(d.name ?? "").trim().slice(0, 12);
+    need(name, "나라 이름을 입력해 주세요.");
+    need(Object.values(P).every(p => p.name !== name), "이미 있는 나라 이름입니다.");
+    need(Object.keys(P).length < 15, "이 방은 가득 찼습니다.");
+    return { token: addCountry(S, name, false, String(d.seed ?? "").trim().slice(0, 30)) };
+  }
+  const me = Object.keys(P).find(i => P[i].token === d.token);
+  need(me, "다시 입장해 주세요.");
+  const mine = P[me], other = String(d.to);
+
+  if (d.type === "produce") {
+    const alloc = GOODS.map(g => num(d.alloc?.[g] ?? 0, 0));
+    need(!mine.made, "이번 라운드는 이미 생산했습니다.");
+    need(alloc.reduce((a, b) => a + b) <= WORKERS, `일꾼은 ${WORKERS}명까지입니다.`);
+    GOODS.forEach((g, i) => mine.stock[g] += alloc[i] * mine.table[g]);
+    mine.made = true;
+  } else if (d.type === "request") {
+    need(has(P, other) && other !== me, "상대 나라를 골라 주세요.");
+    const back = S.requests.findIndex(([a, b]) => a === other && b === me);
+    if (P[other].ai || back >= 0) {
+      if (back >= 0) S.requests.splice(back, 1);
+      if (!S.links.includes(pair(me, other))) S.links.push(pair(me, other));
+    } else if (!S.links.includes(pair(me, other)) && !S.requests.some(([a, b]) => a === me && b === other)) {
+      S.requests.push([me, other]);
+    }
+  } else if (["chat", "offer", "route"].includes(d.type)) {
+    need(has(P, other) && S.links.includes(pair(me, other)), "먼저 무역 협상을 맺어야 합니다.");
+    const road = m => S.routes.includes(pair(me, other) + "|" + m);
+    if (d.type === "chat") {
+      const text = String(d.text ?? "").trim().slice(0, 200);
+      if (text) S.chats = [...S.chats, { from: me, to: other, text }].slice(-200);
+    } else if (d.type === "route") {
+      need(has(BUILD, d.mode), "길 종류를 골라 주세요.");
+      need(!road(d.mode), "이미 연결되어 있습니다.");
+      S.offers[++S.next] = { kind: "route", from: me, to: other, mode: d.mode, at: now() };
+    } else {
+      need(GOODS.includes(d.give) && GOODS.includes(d.get) && has(MODES, d.mode), "항목을 확인해 주세요.");
+      need(!has(BUILD, d.mode) || road(d.mode), "아직 그 길이 없습니다.");
+      S.offers[++S.next] = { kind: "trade", from: me, to: other, mode: d.mode, give: d.give,
+        get: d.get, n: num(d.n, 1), m: num(d.m, 1), at: now() };
+    }
+  } else if (d.type === "accept" || d.type === "reject") {
+    const o = has(S.offers, d.id) ? S.offers[d.id] : null;
+    need(o && (o.from === me || o.to === me), "사라진 제안입니다.");
+    if (d.type === "accept") {
+      need(o.to === me, "상대방만 수락할 수 있습니다.");
+      const a = P[o.from], b = mine;
+      const [price, delay] = o.kind === "route" ? [BUILD[o.mode], 0] : MODES[o.mode];
+      const cost = price / 2;
+      need(Math.min(a.gold, b.gold) >= cost, "두 나라 중 골드가 부족한 곳이 있습니다.");
+      if (o.kind === "route") {
+        const key = pair(o.from, me) + "|" + o.mode;
+        need(!S.routes.includes(key), "이미 연결되어 있습니다.");
+        S.routes.push(key);
+      } else {
+        need(a.stock[o.give] >= o.n, "제안한 나라의 재고가 부족합니다.");
+        need(b.stock[o.get] >= o.m, "받는 나라의 재고가 부족합니다.");
+        a.stock[o.give] -= o.n;
+        b.stock[o.get] -= o.m;
+        const at = now() + delay;
+        S.ships.push({ from: o.from, to: me, good: o.give, qty: o.n, at },
+                     { from: me, to: o.from, good: o.get, qty: o.m, at });
+      }
+      a.gold -= cost;
+      b.gold -= cost;
+    }
+    delete S.offers[d.id];
+  } else need(false, "알 수 없는 요청입니다.");
+  return {};
+}
+
+function tick(S) { // 바뀐 것이 있으면 true
+  let changed = false;
+  if (now() >= S.until) {
+    changed = true;
+    S.round++;
+    S.until = now() + ROUND;
+    for (const p of Object.values(S.players)) { p.made = false; p.gold += 20; }
+    aiProduce(S);
+  }
+  S.ships = S.ships.filter(s => {
+    if (s.at > now()) return true;
+    S.players[s.to].stock[s.good] += s.qty;
+    changed = true;
+    return false;
+  });
+  for (const [id, o] of Object.entries(S.offers)) {
+    const bot = S.players[o.to];
+    if (!bot.ai || now() - o.at < 3) continue;
+    changed = true;
+    try {
+      if (o.kind === "trade")
+        need(o.n / bot.table[o.give] > o.m / bot.table[o.get], "그 조건은 우리에게 이득이 없습니다.");
+      act(S, { type: "accept", id, token: bot.token });
+    } catch (e) {
+      S.chats.push({ from: o.to, to: o.from, text: e.message.slice(1) });
+      delete S.offers[id];
+    }
+  }
+  return changed;
+}
+
+function view(S, token) {
+  const P = S.players, me = Object.keys(P).find(i => P[i].token === token);
+  if (!me) return { me: null };
+  const partners = Object.keys(P).filter(i => S.links.includes(pair(me, i)));
+  const { token: _, ...mine } = P[me];
+  const mineOnly = list => list.filter(x => x.from === me || x.to === me);
+  return {
+    me, mine, round: S.round, left: Math.max(0, Math.floor(S.until - now())),
+    players: Object.entries(P).map(([id, p]) => ({ id, name: p.name, region: p.region, gold: p.gold,
+      sets: Math.min(...Object.values(p.stock)) })).sort((a, b) => b.sets - a.sets || b.gold - a.gold),
+    tables: Object.fromEntries(partners.map(i => [i, P[i].table])),
+    requests: S.requests.filter(r => r[1] === me).map(r => r[0]),
+    offers: mineOnly(Object.entries(S.offers).map(([id, o]) => ({ ...o, id }))),
+    routes: partners.flatMap(i => Object.keys(BUILD)
+      .filter(m => S.routes.includes(pair(me, i) + "|" + m)).map(m => [i, m])),
+    chats: mineOnly(S.chats),
+    ships: S.ships.filter(s => s.to === me).map(s => ({ ...s, left: Math.ceil(s.at - now()) })),
+  };
+}
+
+export class Room extends DurableObject { // 방 하나 = 객체 하나
+  async handle(d) {
+    let S = await this.ctx.storage.get("s");
+    if (!S) {
+      if (d.type === "state") return { me: null };
+      if (d.type !== "join") return { error: "방이 없습니다. 다시 입장해 주세요." };
+      S = newRoom();
+    }
+    const changed = tick(S);
+    let result;
+    try {
+      result = d.type === "state" ? view(S, d.token) : act(S, d);
+    } catch (e) {
+      if (!e.message.startsWith("!")) throw e;
+      result = { error: e.message.slice(1) };
+    }
+    if (changed || d.type !== "state") await this.ctx.storage.put("s", S);
+    return result;
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    let d;
+    if (url.pathname === "/state") {
+      d = { type: "state", room: url.searchParams.get("room"), token: url.searchParams.get("token") };
+    } else if (url.pathname === "/act" && request.method === "POST") {
+      const body = await request.text();
+      if (body.length > 5000) return new Response("Too large", { status: 413 });
+      try { d = JSON.parse(body); } catch { d = null; }
+      if (!d || d.type === "state") return Response.json({ error: "잘못된 요청입니다." });
+    } else return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Not found", { status: 404 });
+    const code = String(d.room ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "").slice(0, 12) || "public";
+    return Response.json(await env.ROOM.get(env.ROOM.idFromName(code)).handle(d));
+  },
+};
