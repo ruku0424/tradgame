@@ -1,8 +1,0 @@
-services:
-  - type: web
-    name: trade-voyage
-    runtime: python
-    plan: free
-    region: singapore
-    buildCommand: echo ok
-    startCommand: python trade_game.py
