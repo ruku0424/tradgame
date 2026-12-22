@@ -176,7 +176,20 @@ function view(S, token) {
 }
 
 export class Room extends DurableObject { // 방 하나 = 객체 하나
-  async handle(d) {
+  // 로비 객체(__lobby)가 쓰는 방 목록
+  async report(code, count) {
+    await this.ctx.storage.put("r:" + code, { code, count, at: now() });
+  }
+  async rooms() {
+    const open = [];
+    for (const [key, r] of await this.ctx.storage.list({ prefix: "r:" })) {
+      if (now() - r.at < ONLINE && r.count) open.push({ code: r.code, count: r.count });
+      else await this.ctx.storage.delete(key);
+    }
+    return open.sort((a, b) => b.count - a.count).slice(0, 50);
+  }
+
+  async handle(d, code) {
     let S = await this.ctx.storage.get("s");
     if (!S) {
       if (d.type === "state") return { me: null };
@@ -187,7 +200,8 @@ export class Room extends DurableObject { // 방 하나 = 객체 하나
     let changed = remove(S, Object.keys(S.players).filter(i => S.players[i].ai));
     if (tick(S)) changed = true;
     const self = Object.values(S.players).find(p => p.token === d.token);
-    if (self && !(now() - self.seen < 10)) { self.seen = now(); changed = true; }
+    const beat = !!self && !(now() - self.seen < 10);
+    if (beat) { self.seen = now(); changed = true; }
     let result;
     try {
       result = d.type === "state" ? view(S, d.token) : act(S, d);
@@ -196,6 +210,10 @@ export class Room extends DurableObject { // 방 하나 = 객체 하나
       result = { error: e.message.slice(1) };
     }
     if (changed || d.type !== "state") await this.ctx.storage.put("s", S);
+    if (beat || (d.type === "join" && result.token)) {
+      const lobby = this.env.ROOM.get(this.env.ROOM.idFromName("__lobby"));
+      await lobby.report(code, Object.values(S.players).filter(online).length);
+    }
     return result;
   }
 }
@@ -204,7 +222,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     let d;
-    if (url.pathname === "/state") {
+    if (url.pathname === "/rooms") {
+      return Response.json(await env.ROOM.get(env.ROOM.idFromName("__lobby")).rooms());
+    } else if (url.pathname === "/state") {
       d = { type: "state", room: url.searchParams.get("room"), token: url.searchParams.get("token") };
     } else if (url.pathname === "/act" && request.method === "POST") {
       const body = await request.text();
@@ -213,6 +233,6 @@ export default {
       if (!d || d.type === "state") return Response.json({ error: "잘못된 요청입니다." });
     } else return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Not found", { status: 404 });
     const code = String(d.room ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "").slice(0, 12) || "public";
-    return Response.json(await env.ROOM.get(env.ROOM.idFromName(code)).handle(d));
+    return Response.json(await env.ROOM.get(env.ROOM.idFromName(code)).handle(d, code));
   },
 };
