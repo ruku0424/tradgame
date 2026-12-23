@@ -3,7 +3,7 @@
 <title>무역 항해</title>
 <link href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css" rel="stylesheet">
 <style>
-#globe{display:block;width:min(100%,384px);margin:auto;image-rendering:pixelated;background:#1b1f3b}
+#map{display:block;width:min(100%,384px);margin:auto;image-rendering:pixelated;background:#23579e;border:4px solid var(--ink);touch-action:pan-y;cursor:grab}
 #legend{text-align:center;margin:6px 0}
 #left,#trade{display:grid;gap:20px;align-content:start;min-width:0}#tabs{display:flex;gap:8px}
 :root{--ink:#1b1f3b;--sea:#3b7dd8;--sand:#fff1c9;--paper:#fffdf4;--coral:#e4572e;--gold:#ffc43d;color-scheme:light}
@@ -37,20 +37,20 @@ button:active{transform:translate(3px,3px);box-shadow:none}
 <main id="game" hidden>
 <div id="left">
 <nav id="tabs"><button onclick="show('home')">우리 나라</button><button onclick="show('up')">업그레이드</button></nav>
-<section id="home"><h2>우리 나라</h2><canvas id="globe" width="128" height="128" role="img" aria-label="우리 나라 지구본"></canvas><p id="legend"></p><div id="mine"></div>
+<section id="home"><h2>우리 나라</h2><p><button onclick="pan(-1)">◀</button><button onclick="zoom()" id="zb">축소</button><button onclick="pan(1)">▶</button></p><canvas id="map" width="384" height="384" role="img" aria-label="나라 지도"></canvas><p id="legend"></p><div id="mine"></div>
 <p id="labor"></p><div id="alloc"></div><button onclick="produce()">생산하기</button><div id="sell"></div></section>
 <section id="up" hidden><h2>업그레이드</h2><div id="upinfo"></div></section>
 <div id="trade" hidden>
 <section><h2 id="who"></h2><button onclick="show('home')">거래 끝내기</button><div id="table"></div>
-<h2>물건 교환</h2><p>내가 <select id="give"></select><input id="n" type="number" min="1" value="10">개 주고<br>
-<select id="get"></select><input id="m" type="number" min="1" value="10">개 받기<br>
-운송 <select id="mode"></select><button onclick="offer()">제안하기</button></p>
+<h2>물건 교환</h2><p>내가 <select id="give"></select><input id="n" type="number" min="1" value="6">상자 주고<br>
+<select id="get"></select><input id="m" type="number" min="1" value="6">상자 받기<br>
+운송 <select id="mode"></select><button onclick="offer()">제안하기</button></p><div id="verdict"></div>
 <button onclick="route('차')">차 통행 합의 요청 (20골드)</button><button onclick="route('철도')">철도 건설 요청 (60골드)</button>
 <h2>기술 사기</h2><p><select id="tg"></select><input id="price" type="number" min="1" value="10">골드에 <button onclick="buy()">사겠다고 제안</button></p>
 <div id="offers"></div></section>
 <section><h2>대화</h2><div id="chat"></div><input id="text" placeholder="협상 메시지" onkeydown="if(event.key=='Enter'&&!event.isComposing)talk()"><button onclick="talk()">보내기</button></section>
 </div></div>
-<section><h2>접속 중인 나라</h2><div id="list"></div><div id="ships"></div></section>
+<section><h2>접속 중인 나라</h2><div id="list"></div></section>
 </main>
 <section id="lobby"><h2>로비: 열린 방</h2><div id="rooms">불러오는 중</div></section>
 <script>
@@ -61,7 +61,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function html(id,h){const e=$(id); if(e._h!==h){e._h=h;e.innerHTML=h}}
 const opts=a=>a.map(x=>`<option>${x}</option>`).join('');
 $('tg').innerHTML=$('give').innerHTML=$('get').innerHTML=opts(G);
-$('alloc').innerHTML=G.map((g,i)=>`${g} <input type="number" id="a${i}" min="0" max="10" value="0"> `).join('');
+$('alloc').innerHTML=G.map((g,i)=>`${g} <input type="number" id="a${i}" min="0" value="0"> `).join('');
 async function send(d){
   const r=await (await fetch('/act',{method:'POST',body:JSON.stringify({token,room,...d})})).json();
   $('msg').textContent=r.error||''; await poll(); return r;
@@ -73,6 +73,23 @@ function show(v,id){mode_=v; if(id)to=id; draw(); $('left').scrollIntoView()}
 const buy=()=>send({type:'tech',to,good:$('tg').value,price:$('price').value});
 const counter=id=>send({type:'counter',id,price:$('c'+id).value});
 const offer=()=>send({type:'offer',to,give:$('give').value,n:$('n').value,get:$('get').value,m:$('m').value,mode:$('mode').value});
+const SHIP={'배':'6골드, 20상자','비행기':'20골드, 무제한','차':'2골드, 10상자','철도':'무료, 무제한'};
+const stars=t=>Object.fromEntries(G.map(g=>[g,'★'.repeat(t[g])]));
+function judge(give,n,get,m){ // 직접 만들 때와 비교
+  const d=Math.round((m/S.mine.table[get]-n/S.mine.table[give])*10)/10;
+  return `<b style="color:${d>0?'#187a3a':'#b3261e'}">${d>0?`이득! 일꾼 ${d}명분 절약`:d<0?`손해! 직접 만드는 게 일꾼 ${-d}명분 쌈`:'본전'}</b>`;
+}
+function best(){ // 서로 이득이 가장 큰 1:1 교환
+  const a=S.mine.table,b=S.tables[to]; let pick=null,top=0;
+  for(const x of G)for(const y of G){const v=Math.min(1/a[y]-1/a[x],1/b[x]-1/b[y]); if(v>top){top=v;pick=[x,y]}}
+  return pick;
+}
+function useBest(){const p=best(); if(!p)return; $('give').value=p[0];$('get').value=p[1];$('n').value=$('m').value=6;verdict()}
+function verdict(){
+  const p=best();
+  html('verdict',`<p>이 교환: ${judge($('give').value,+$('n').value,$('get').value,+$('m').value)}</p><p>${p?`추천: 우리 ${p[0]} ↔ 상대 ${p[1]} (서로 이득) <button onclick="useBest()">적용</button>`:'지금은 서로 이득인 교환이 없어요.'}</p>`);
+}
+for(const i of ['give','get','n','m'])$(i).addEventListener('input',()=>S&&S.tables[to]&&verdict());
 const route=mode=>send({type:'route',to,mode});
 function talk(){send({type:'chat',to,text:$('text').value});$('text').value=''}
 const nm=id=>esc((S.players.find(p=>p.id===id)||{}).name||'');
@@ -83,66 +100,97 @@ function draw(){
   const row=(name,o)=>`<tr><th>${name}</th>${G.map(g=>`<td>${o[g]}</td>`).join('')}</tr>`;
   const head=`<tr><th></th>${G.map(g=>`<th>${g}</th>`).join('')}</tr>`;
   const free=S.workers-m.used;
-  html('mine',`<table>${head}${row('1명당 생산',m.table)}${row('기술',m.tech)}${row('재고',m.stock)}</table>골드 ${m.gold} / 인구(노동력) ${S.workers}`);
+  html('mine',`<table>${head}${row('일꾼 1명당',stars(m.table))}${row('기술',m.tech)}${row('재고',m.stock)}</table>골드 ${m.gold} / 인구(노동력) ${S.workers}`);
   html('labor',`남은 노동력 ${free}명 (생산은 라운드당 1번) ${m.made?'- 생산 완료':''}`);
-  html('sell','<p>팔기 (10개 단위, 기술이 높을수록 비싸요)<br>'+G.map(g=>`<button onclick="send({type:'sell',good:'${g}'})">${g} +${1+m.tech[g]}골드</button>`).join('')+'</p>');
+  html('sell','<p>팔기 (5상자 단위, 기술이 높을수록 비싸요)<br>'+G.map(g=>`<button onclick="send({type:'sell',good:'${g}'})">${g} +${1+m.tech[g]}골드</button>`).join('')+'</p>');
   html('upinfo',`<p>골드 ${m.gold} / 노동력 ${S.workers} (남음 ${free})</p><h2>인구</h2><p>${S.popCost?`<button onclick="send({type:'pop'})">노동력 +2 (${S.popCost}골드)</button>`:'최고 단계입니다.'}</p><h2>기술</h2><p>기술은 더 높은 나라에게서 흥정으로만 살 수 있어요. 거래 화면의 기술 사기를 이용하세요.</p><table><tr><th>다음 단계</th><th>최저가</th><th>노동력</th></tr>${S.techMin.map((p,i)=>`<tr><td>${i+1}</td><td>${p}골드</td><td>${S.techWork[i]}명</td></tr>`).join('')}</table>`);
   const others=S.players.filter(p=>p.id!==S.me);
   const mark=id=>(S.offers.some(o=>(o.from===id||o.to===id)&&(o.by||o.from)===id)?' 새 제안!':'')+(S.chats.filter(c=>c.from===id).length>(seen[id]||0)?' 새 대화!':'');
   html('list','<table><tr><th>나라</th><th>세트</th><th>골드</th><th></th></tr>'+S.players.map(p=>`<tr><td>${esc(p.name)}<br><small>${p.region}</small></td><td>${p.sets}</td><td>${p.gold}</td><td>${p.id===S.me?'우리':S.tables[p.id]?`<button onclick="show('trade','${p.id}')">거래하기</button><br><small>${mark(p.id)}</small>`:`<button onclick="send({type:'request',to:'${p.id}'})">${S.requests.includes(p.id)?'요청 수락':'협상 요청'}</button>`}</td></tr>`).join('')+'</table>'+(others.length?'':'<p>아직 다른 유저가 없어요. 친구에게 이 주소를 보내 주세요.<br>'+esc(location.href)+'</p>'));
-  html('ships',S.ships.map(s=>`<div>${s.good} ${s.qty}개 도착까지 ${s.left}초</div>`).join(''));
+  for(const s of S.ships)if(!done.has(s.id)){done.add(s.id);moving.push({...s});if(s.from===S.me||s.to===S.me)$('msg').textContent='무역품이 이동했어요. 우리 나라 지도에서 확인하세요.'}
+  if(mode_==='trade'&&S.tables[to])verdict();
   if(mode_==='trade'&&!S.tables[to])mode_='home';
   for(const v of ['home','up','trade'])$(v).hidden=v!==mode_;
   if(mode_!=='trade')return;
   const t=S.tables[to];
   seen[to]=S.chats.filter(c=>c.from===to).length;
   html('who',`${nm(to)}와(과) 거래`);
-  html('table',`<table>${head}${row('우리 생산',m.table)}${row(nm(to)+' 생산',t)}${row('우리 기술',m.tech)}${row(nm(to)+' 기술',S.techs[to])}</table>`);
+  html('table',`<table>${head}${row('우리 1명당',stars(m.table))}${row(nm(to)+' 1명당',stars(t))}${row('우리 기술',m.tech)}${row(nm(to)+' 기술',S.techs[to])}</table>`);
   const md=$('mode'), was=md.value;
-  html('mode',opts(['배','비행기',...S.routes.filter(r=>r[0]===to).map(r=>r[1])])); if(was)md.value=was; if(!md.value)md.value='배';
-  const text=o=>o.kind==='route'?o.mode+' 연결':o.kind==='tech'?`${o.good} 기술을 ${o.price}골드에 ${o.from===S.me?'우리가':'상대가'} 사기`:`${o.give} ${o.n}개를 주고 ${o.get} ${o.m}개를 받기 (${o.mode})`;
+  html('mode',['배','비행기',...S.routes.filter(r=>r[0]===to).map(r=>r[1])].map(k=>`<option value="${k}">${k} (${SHIP[k]})</option>`).join('')); if(was)md.value=was; if(!md.value)md.value='배';
+  const text=o=>o.kind==='route'?o.mode+' 연결':o.kind==='tech'?`${o.good} 기술을 ${o.price}골드에 ${o.from===S.me?'우리가':'상대가'} 사기`:`${o.give} ${o.n}상자를 주고 ${o.get} ${o.m}상자를 받기 (${o.mode})<br>${o.from===S.me?judge(o.give,o.n,o.get,o.m):judge(o.get,o.m,o.give,o.n)}`;
   const typing=document.activeElement&&$('offers').contains(document.activeElement);
   if(!typing)html('offers',S.offers.filter(o=>o.from===to||o.to===to).map(o=>{
     const mineTurn=(o.by||o.from)!==S.me;
     return `<p>${nm(o.by||o.from)}의 제안: ${text(o)}<br>${mineTurn?`<button onclick="send({type:'accept',id:'${o.id}'})">수락</button>`:''}<button onclick="send({type:'reject',id:'${o.id}'})">${mineTurn?'거절':'취소'}</button>${mineTurn&&o.kind==='tech'?`<br><input type="number" min="1" id="c${o.id}" value="${o.price}"><button onclick="counter('${o.id}')">다른 가격 부르기</button>`:''}</p>`}).join(''));
   html('chat',S.chats.filter(c=>c.from===to||c.to===to).map(c=>`<div><b>${nm(c.from)}</b> ${esc(c.text)}</div>`).join(''));
 }
-// 도트 지구본: 집 = 인구, 건물 = 생산품(많이 쌓이면 늘고, 기술이 높으면 커짐)
-const ctx=$('globe').getContext('2d');
-let spin=0;
+// 도트 지도: 확대하면 한 나라, 축소하면 모든 나라
+const cv=$('map'), ctx=cv.getContext('2d'), done=new Set();
+let wide=false, at=0, moving=[], tick_=0;
 const box=(c,x,y,w,h)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h)};
+const color={'쌀':'#ffd83d','옷':'#d94f8c','기계':'#8d93a5','석유':'#111'};
 const art={
-  '집':(x,y)=>{box('#fff1c9',x-3,y-3,7,4);box('#e4572e',x-4,y-5,9,2);box('#e4572e',x-2,y-7,5,2);box('#1b1f3b',x,y-1,2,2)},
-  '쌀':(x,y,t)=>{box('#8a5a2b',x-4,y,9,2);for(let i=-4;i<5;i+=2)box('#ffd83d',x+i,y-3-t,1,3+t)},
-  '옷':(x,y,t)=>{box('#d94f8c',x-4,y-4-t,9,5+t);box('#fff',x-2,y-2,2,2);box('#fff',x+2,y-2,2,2);box('#7a2450',x-4,y-6-t,9,2)},
-  '기계':(x,y,t)=>{box('#8d93a5',x-4,y-4,9,5);box('#4a4f66',x+1,y-9-t,3,5+t);box('#fff',x+2+spin*20%3|0,y-12-t,2,2);box('#ffc43d',x-2,y-2,2,2)},
-  '석유':(x,y,t)=>{box('#111',x-4,y,9,2);box('#111',x-3,y-3,2,3);box('#111',x+2,y-3,2,3);box('#111',x-1,y-7-t,3,7+t);box('#ffc43d',x,y-8-t,1,1)}
+  '집':(x,y)=>{box('#fff1c9',x-4,y-3,9,6);box('#e4572e',x-5,y-5,11,3);box('#e4572e',x-3,y-7,7,2);box('#1b1f3b',x-1,y,3,3)},
+  '쌀':(x,y,t)=>{box('#8a5a2b',x-6,y+2,13,3);for(let i=-5;i<6;i+=3)box(color['쌀'],x+i,y-3-t,2,5+t)},
+  '옷':(x,y,t)=>{box(color['옷'],x-6,y-4-t,13,8+t);box('#7a2450',x-6,y-7-t,13,3);box('#fff',x-3,y-1,2,3);box('#fff',x+2,y-1,2,3)},
+  '기계':(x,y,t)=>{box(color['기계'],x-6,y-3,13,7);box('#4a4f66',x+2,y-10-t,4,7+t);box('#fff',x+3+tick_%3,y-13-t,3,2)},
+  '석유':(x,y,t)=>{box('#111',x-6,y+2,13,3);box('#111',x-4,y-3,2,5);box('#111',x+3,y-3,2,5);box('#111',x-1,y-8-t,3,10+t)}
 };
-function things(){ // [종류, 크기]
-  const m=S.mine, list=[];
-  for(let i=0;i<3+2*m.pop;i++)list.push(['집',0]);
-  for(const g of G)if(m.stock[g]>0)
-    for(let i=0;i<Math.min(4,1+Math.floor(m.stock[g]/40));i++)list.push([g,m.tech[g]]);
-  return list;
+const list=()=>[...S.players].sort((a,b)=>(b.id===S.me)-(a.id===S.me)||a.id-b.id);
+const cols=n=>Math.ceil(Math.sqrt(n));
+function pan(d){wide=false; const n=list().length; at=(at+d+n)%n; globe()}
+function zoom(){wide=!wide; globe()}
+function country(p){
+  box('#3b7dd8',1,1,126,126);
+  box('#d9b96b',8,20,112,98);box('#d9b96b',16,14,96,110);box('#57b368',14,24,100,88);box('#57b368',22,20,84,96);
+  const mine=p.id===S.me;
+  G.forEach((g,i)=>{ // 생산 시설: 주력 상품과 기술 있는 상품, 우리는 재고 있는 상품도
+    const stock=mine?S.mine.stock[g]:0;
+    if(!(p.tech[g]||stock))return;
+    const count=Math.min(3,1+Math.floor(stock/15));
+    for(let k=0;k<count;k++)art[g](28+i*24,42+k*18,p.tech[g]);
+  });
+  for(let i=0;i<3+2*p.pop;i++)art['집'](28+(i%8)*10+(i>7?5:0),98+Math.floor(i/8)*12);
+  ctx.fillStyle=mine?'#ffc43d':'#fff';box('#1b1f3b',14,3,100,14);
+  ctx.fillStyle=mine?'#ffc43d':'#fff';ctx.font='10px Galmuri11,monospace';ctx.textAlign='center';ctx.fillText(p.name+(mine?' (우리)':''),64,14);
+}
+function vehicle(s,x,y){
+  if(s.mode==='배'){box('#8a5a2b',x-10,y,21,5);box('#8a5a2b',x-7,y+5,15,2);box('#fff',x-1,y-11,8,9)}
+  else if(s.mode==='비행기'){box('#fff',x-11,y,23,4);box('#e4572e',x-2,y-9,5,22);box('#e4572e',x-11,y-4,3,5)}
+  else {box('#e4572e',x-10,y-3,20,7);box('#111',x-8,y+4,4,4);box('#111',x+5,y+4,4,4);if(s.mode==='철도')box('#1b1f3b',x-14,y+8,29,2)}
+  box(color[s.good],x-5,y-7,7,6);
+  ctx.fillStyle='#1b1f3b';box('#fffdf4',x-18,y+10,37,11);ctx.fillStyle='#1b1f3b';ctx.font='9px Galmuri11,monospace';ctx.textAlign='center';ctx.fillText(`${s.good} ${s.qty}`,x,y+19);
 }
 function globe(){
   if(!S||!S.me||$('game').hidden||$('home').hidden)return;
-  ctx.clearRect(0,0,128,128);
-  for(let y=-56;y<56;y+=2)for(let x=-56;x<56;x+=2){
-    const d=x*x+y*y; if(d>56*56)continue;
-    const z=Math.sqrt(56*56-d), lon=Math.atan2(x,z)+spin, lat=Math.asin(y/56);
-    const land=Math.sin(lon*3)+Math.sin(lat*5+lon)+Math.sin(lon*2-lat*4)>0.5;
-    box(d>52*52?(land?'#2f7a45':'#23579e'):(land?'#57b368':'#3b7dd8'),x+64,y+64,2,2);
+  const all=list(), now_=Date.now(), c=cols(all.length);
+  at=Math.min(at,all.length-1);
+  moving=moving.filter(s=>!s.start||now_-s.start<3500);
+  const overview=wide||moving.length>0; // 무역 중에는 잠시 전체 지도
+  const pos=i=>[i%c*128,Math.floor(i/c)*128];
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,384,384);
+  const k=overview?3/c:3; ctx.setTransform(k,0,0,k,0,0);
+  if(!overview)country(all[at]);
+  else all.forEach((p,i)=>{ctx.save();ctx.translate(...pos(i));country(p);ctx.restore()});
+  for(const s of moving){
+    const a=all.findIndex(p=>p.id===s.from), b=all.findIndex(p=>p.id===s.to); if(a<0||b<0)continue;
+    s.start??=now_;
+    const q=(now_-s.start)/3500, [ax,ay]=pos(a), [bx,by]=pos(b), side=s.from<s.to?-12:22; // 오가는 짐이 겹치지 않게
+    vehicle(s,ax+64+(bx-ax)*q,ay+64+(by-ay)*q+side-(s.mode==='비행기'?Math.sin(q*Math.PI)*30:0));
   }
-  things().map(([k,t],i)=>{ // 지구 위에 고르게 배치
-    const lat=Math.asin(((i*0.618)%1)*1.5-0.75), lon=i*2.4-spin;
-    return {k,t,x:64+Math.round(52*Math.cos(lat)*Math.sin(lon)),y:64+Math.round(52*Math.sin(lat)),z:Math.cos(lat)*Math.cos(lon)};
-  }).filter(o=>o.z>0.15).sort((a,b)=>a.z-b.z).forEach(o=>art[o.k](o.x,o.y,o.t));
-  const made=G.filter(g=>S.mine.stock[g]>0).map(g=>`${g} ${S.mine.stock[g]}`).join(', ');
-  html('legend',`집 ${3+2*S.mine.pop}채 (노동력 ${S.workers})<br>${made||'아직 생산한 물건이 없어요'}`);
+  $('zb').textContent=wide?'확대':'축소';
+  const p=all[at];
+  html('legend',overview?'나라를 누르면 확대돼요':p.id===S.me?`우리 창고: ${G.map(g=>`${g} ${S.mine.stock[g]}`).join(', ')} (상자)`:`${esc(p.name)} ${S.tables[p.id]?`<button onclick="show('trade','${p.id}')">거래하기</button>`:`<button onclick="send({type:'request',to:'${p.id}'})">${S.requests.includes(p.id)?'요청 수락':'협상 요청'}</button>`}`);
 }
-const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
-setInterval(()=>{if(!still)spin+=0.04; globe()},150);
+let downX=null;
+cv.onpointerdown=e=>downX=e.clientX;
+cv.onpointerup=e=>{
+  if(downX===null||!S)return; const dx=e.clientX-downX; downX=null;
+  if(wide){const r=cv.getBoundingClientRect(), c=cols(list().length), i=Math.floor((e.clientY-r.top)/r.height*c)*c+Math.floor((e.clientX-r.left)/r.width*c); if(list()[i]){at=i;zoom()}}
+  else if(Math.abs(dx)>30)pan(dx<0?1:-1);
+};
+setInterval(()=>{tick_++;globe()},80);
 function create(){
   const code=$('newroom').value.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')||Math.random().toString(36).slice(2,8);
   location.search='?room='+encodeURIComponent(code);
