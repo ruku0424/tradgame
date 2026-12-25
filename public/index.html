@@ -42,8 +42,8 @@ button:active{transform:translate(3px,3px);box-shadow:none}
 <section id="up" hidden><h2>업그레이드</h2><div id="upinfo"></div></section>
 <div id="trade" hidden>
 <section><h2 id="who"></h2><button onclick="show('home')">거래 끝내기</button><div id="table"></div>
-<h2>물건 교환</h2><p>내가 <select id="give"></select><input id="n" type="number" min="1" value="6">상자 주고<br>
-<select id="get"></select><input id="m" type="number" min="1" value="6">상자 받기<br>
+<h2>물건 교환</h2><p>내가 <select id="give"></select><input id="n" type="number" min="1" value="6">개 주고<br>
+<select id="get"></select><input id="m" type="number" min="1" value="6">개 받기<br>
 운송 <select id="mode"></select><button onclick="offer()">제안하기</button></p><div id="verdict"></div>
 <button onclick="route('차')">차 통행 합의 요청 (20골드)</button><button onclick="route('철도')">철도 건설 요청 (60골드)</button>
 <h2>기술 사기</h2><p><select id="tg"></select><input id="price" type="number" min="1" value="10">골드에 <button onclick="buy()">사겠다고 제안</button></p>
@@ -54,42 +54,41 @@ button:active{transform:translate(3px,3px);box-shadow:none}
 </main>
 <section id="lobby"><h2>로비: 열린 방</h2><div id="rooms">불러오는 중</div></section>
 <script>
-const G=["쌀","옷","기계","석유"], $=id=>document.getElementById(id);
+const G=["쌀","옷","석유"], $=id=>document.getElementById(id);
 const room=new URLSearchParams(location.search).get('room')||'public';
 let token=sessionStorage.getItem('t_'+room), S=null;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function html(id,h){const e=$(id); if(e._h!==h){e._h=h;e.innerHTML=h}}
 const opts=a=>a.map(x=>`<option>${x}</option>`).join('');
 $('tg').innerHTML=$('give').innerHTML=$('get').innerHTML=opts(G);
-$('alloc').innerHTML=G.map((g,i)=>`<div>${g} <input type="number" id="a${i}" min="0" value="0">묶음<br><small id="w${i}"></small></div>`).join('');
+$('alloc').innerHTML=G.map((g,i)=>`<div>${g} <input type="number" id="a${i}" min="0" value="0">개<br><small id="w${i}"></small></div>`).join('');
 async function send(d){
   const r=await (await fetch('/act',{method:'POST',body:JSON.stringify({token,room,...d})})).json();
   $('msg').textContent=r.error||''; await poll(); return r;
 }
 async function join(){const r=await send({type:'join',name:$('name').value,seed:$('seed').value}); if(r.token){token=r.token;sessionStorage.setItem('t_'+room,token);poll()}}
-const produce=()=>send({type:'produce',alloc:Object.fromEntries(G.map((g,i)=>[g,($('a'+i).value||0)*workersFor(S.mine.table,g)]))});
+const produce=()=>send({type:'produce',count:Object.fromEntries(G.map((g,i)=>[g,$('a'+i).value||0]))});
 let mode_='home', to='', seen={};
 function show(v,id){mode_=v; if(id)to=id; draw(); $('left').scrollIntoView()}
 const buy=()=>send({type:'tech',to,good:$('tg').value,price:$('price').value});
 const counter=id=>send({type:'counter',id,price:$('c'+id).value});
 const offer=()=>send({type:'offer',to,give:$('give').value,n:$('n').value,get:$('get').value,m:$('m').value,mode:$('mode').value});
-const SHIP={'배':'6골드, 20상자','비행기':'20골드, 무제한','차':'2골드, 10상자','철도':'무료, 무제한'};
-const BATCH=6, workersFor=(t,g)=>BATCH/t[g]; // 1묶음(6상자)에 필요한 일꾼
+const SHIP={'배':'6골드, 20개','비행기':'20골드, 무제한','차':'2골드, 10개','철도':'무료, 무제한'};
+const workersFor=(t,g)=>4-t[g]; // 1개에 필요한 일꾼
 const need_=t=>Object.fromEntries(G.map(g=>[g,workersFor(t,g)+'명']));
-const stars=t=>Object.fromEntries(G.map(g=>[g,'★'.repeat(t[g])]));
 function judge(give,n,get,m){ // 직접 만들 때와 비교
-  const d=Math.round((m/S.mine.table[get]-n/S.mine.table[give])*10)/10;
+  const d=Math.round((m*workersFor(S.mine.table,get)-n*workersFor(S.mine.table,give))*10)/10;
   return `<b style="color:${d>0?'#187a3a':'#b3261e'}">${d>0?`이득! 일꾼 ${d}명분 절약`:d<0?`손해! 직접 만드는 게 일꾼 ${-d}명분 쌈`:'본전'}</b>`;
 }
 function best(){ // 서로 이득이 가장 큰 1:1 교환
   const a=S.mine.table,b=S.tables[to]; let pick=null,top=0;
-  for(const x of G)for(const y of G){const v=Math.min(1/a[y]-1/a[x],1/b[x]-1/b[y]); if(v>top){top=v;pick=[x,y]}}
+  for(const x of G)for(const y of G){const v=Math.min(a[x]-a[y],b[y]-b[x]); if(v>top){top=v;pick=[x,y]}}
   return pick;
 }
 function useBest(){const p=best(); if(!p)return; $('give').value=p[0];$('get').value=p[1];$('n').value=$('m').value=6;verdict()}
 function verdict(){
   const p=best();
-  html('verdict',`<p>남은 거래 노동력 ${S.haul} (5상자당 1 사용, 라운드마다 충전)</p><p>이 교환: ${judge($('give').value,+$('n').value,$('get').value,+$('m').value)}</p><p>${p?`추천: 우리 ${p[0]} ↔ 상대 ${p[1]} (서로 이득) <button onclick="useBest()">적용</button>`:'지금은 서로 이득인 교환이 없어요.'}</p>`);
+  html('verdict',`<p>남은 거래 노동력 ${S.haul} (5개당 1 사용, 라운드마다 충전)</p><p>이 교환: ${judge($('give').value,+$('n').value,$('get').value,+$('m').value)}</p><p>${p?`추천: 우리 ${p[0]} ↔ 상대 ${p[1]} (서로 이득) <button onclick="useBest()">적용</button>`:'지금은 서로 이득인 교환이 없어요.'}</p>`);
 }
 for(const i of ['give','get','n','m'])$(i).addEventListener('input',()=>S&&S.tables[to]&&verdict());
 const route=mode=>send({type:'route',to,mode});
@@ -102,10 +101,10 @@ function draw(){
   const row=(name,o)=>`<tr><th>${name}</th>${G.map(g=>`<td>${o[g]}</td>`).join('')}</tr>`;
   const head=`<tr><th></th>${G.map(g=>`<th>${g}</th>`).join('')}</tr>`;
   const free=S.workers-m.used;
-  G.forEach((g,i)=>html('w'+i,`6상자에 일꾼 ${workersFor(m.table,g)}명`));
-  html('mine',`<table>${head}${row('6상자에 필요',need_(m.table))}${row('기술',m.tech)}${row('재고',m.stock)}</table>골드 ${m.gold} / 인구(노동력) ${S.workers}`);
+  G.forEach((g,i)=>html('w'+i,`1개에 일꾼 ${workersFor(m.table,g)}명`));
+  html('mine',`<table>${head}${row('1개에 필요',need_(m.table))}${row('기술',m.tech)}${row('재고',m.stock)}</table>골드 ${m.gold} / 인구(노동력) ${S.workers}`);
   html('labor',`남은 노동력 ${free}명 (생산은 라운드당 1번) ${m.made?'- 생산 완료':''} / 거래 노동력 ${S.haul}`);
-  html('sell','<p>팔기 (5상자 단위, 기술이 높을수록 비싸요)<br>'+G.map(g=>`<button onclick="send({type:'sell',good:'${g}'})">${g} +${1+m.tech[g]}골드</button>`).join('')+'</p>');
+  html('sell','<p>팔기 (개당, 기술이 높을수록 비싸요)</p>'+G.map(g=>`<p>${g} 1개 ${1+m.tech[g]}골드 <button onclick="send({type:'sell',good:'${g}',qty:1})">1개 팔기</button><button onclick="send({type:'sell',good:'${g}',qty:${m.stock[g]}})">전부(${m.stock[g]}개)</button></p>`).join(''));
   html('upinfo',`<p>골드 ${m.gold} / 노동력 ${S.workers} (남음 ${free})</p><h2>인구</h2><p>${S.popCost?`<button onclick="send({type:'pop'})">노동력 +2 (${S.popCost}골드)</button>`:'최고 단계입니다.'}</p><h2>기술</h2><p>골드로 바로 올리거나, 거래 화면에서 더 높은 나라에게 흥정해서 살 수 있어요.</p>${G.map(g=>{const c=S.techCost[m.tech[g]];return `<p>${g} ${m.tech[g]}단계 ${c?`<button onclick="send({type:'research',good:'${g}'})">올리기 (${c}골드)</button>`:'(최고)'}</p>`}).join('')}<p>흥정으로 살 때</p><table><tr><th>다음 단계</th><th>최저가</th><th>노동력</th></tr>${S.techMin.map((p,i)=>`<tr><td>${i+1}</td><td>${p}골드</td><td>${S.techWork[i]}명</td></tr>`).join('')}</table>`);
   const others=S.players.filter(p=>p.id!==S.me);
   const mark=id=>(S.offers.some(o=>(o.from===id||o.to===id)&&(o.by||o.from)===id)?' 새 제안!':'')+(S.chats.filter(c=>c.from===id).length>(seen[id]||0)?' 새 대화!':'');
@@ -121,7 +120,7 @@ function draw(){
   html('table',`<table>${head}${row('우리 필요',need_(m.table))}${row(nm(to)+' 필요',need_(t))}${row('우리 기술',m.tech)}${row(nm(to)+' 기술',S.techs[to])}</table>`);
   const md=$('mode'), was=md.value;
   html('mode',['배','비행기',...S.routes.filter(r=>r[0]===to).map(r=>r[1])].map(k=>`<option value="${k}">${k} (${SHIP[k]})</option>`).join('')); if(was)md.value=was; if(!md.value)md.value='배';
-  const text=o=>o.kind==='route'?o.mode+' 연결':o.kind==='tech'?`${o.good} 기술을 ${o.price}골드에 ${o.from===S.me?'우리가':'상대가'} 사기`:`${o.give} ${o.n}상자를 주고 ${o.get} ${o.m}상자를 받기 (${o.mode})<br>${o.from===S.me?judge(o.give,o.n,o.get,o.m):judge(o.get,o.m,o.give,o.n)}`;
+  const text=o=>o.kind==='route'?o.mode+' 연결':o.kind==='tech'?`${o.good} 기술을 ${o.price}골드에 ${o.from===S.me?'우리가':'상대가'} 사기`:`${o.give} ${o.n}개를 주고 ${o.get} ${o.m}개를 받기 (${o.mode})<br>${o.from===S.me?judge(o.give,o.n,o.get,o.m):judge(o.get,o.m,o.give,o.n)}`;
   const typing=document.activeElement&&$('offers').contains(document.activeElement);
   if(!typing)html('offers',S.offers.filter(o=>o.from===to||o.to===to).map(o=>{
     const mineTurn=(o.by||o.from)!==S.me;
@@ -132,12 +131,11 @@ function draw(){
 const cv=$('map'), ctx=cv.getContext('2d'), done=new Set();
 let wide=false, at=0, moving=[], tick_=0;
 const box=(c,x,y,w,h)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h)};
-const color={'쌀':'#ffd83d','옷':'#d94f8c','기계':'#8d93a5','석유':'#111'};
+const color={'쌀':'#ffd83d','옷':'#d94f8c','석유':'#111'};
 const art={
   '집':(x,y)=>{box('#fff1c9',x-4,y-3,9,6);box('#e4572e',x-5,y-5,11,3);box('#e4572e',x-3,y-7,7,2);box('#1b1f3b',x-1,y,3,3)},
   '쌀':(x,y,t)=>{box('#8a5a2b',x-6,y+2,13,3);for(let i=-5;i<6;i+=3)box(color['쌀'],x+i,y-3-t,2,5+t)},
   '옷':(x,y,t)=>{box(color['옷'],x-6,y-4-t,13,8+t);box('#7a2450',x-6,y-7-t,13,3);box('#fff',x-3,y-1,2,3);box('#fff',x+2,y-1,2,3)},
-  '기계':(x,y,t)=>{box(color['기계'],x-6,y-3,13,7);box('#4a4f66',x+2,y-10-t,4,7+t);box('#fff',x+3+tick_%3,y-13-t,3,2)},
   '석유':(x,y,t)=>{box('#111',x-6,y+2,13,3);box('#111',x-4,y-3,2,5);box('#111',x+3,y-3,2,5);box('#111',x-1,y-8-t,3,10+t)}
 };
 const list=()=>[...S.players].sort((a,b)=>(b.id===S.me)-(a.id===S.me)||a.id-b.id);
@@ -152,7 +150,7 @@ function country(p){
     const stock=mine?S.mine.stock[g]:0;
     if(!(p.tech[g]||stock))return;
     const count=Math.min(3,1+Math.floor(stock/15));
-    for(let k=0;k<count;k++)art[g](28+i*24,42+k*18,p.tech[g]);
+    for(let k=0;k<count;k++)art[g](34+i*30,42+k*18,p.tech[g]);
   });
   for(let i=0;i<3+2*p.pop;i++)art['집'](28+(i%8)*10+(i>7?5:0),98+Math.floor(i/8)*12);
   ctx.fillStyle=mine?'#ffc43d':'#fff';box('#1b1f3b',14,3,100,14);
@@ -184,7 +182,7 @@ function globe(){
   }
   $('zb').textContent=wide?'확대':'축소';
   const p=all[at];
-  html('legend',overview?'나라를 누르면 확대돼요':p.id===S.me?`우리 창고: ${G.map(g=>`${g} ${S.mine.stock[g]}`).join(', ')} (상자)`:`${esc(p.name)} ${S.tables[p.id]?`<button onclick="show('trade','${p.id}')">거래하기</button>`:`<button onclick="send({type:'request',to:'${p.id}'})">${S.requests.includes(p.id)?'요청 수락':'협상 요청'}</button>`}`);
+  html('legend',overview?'나라를 누르면 확대돼요':p.id===S.me?`우리 창고: ${G.map(g=>`${g} ${S.mine.stock[g]}`).join(', ')} (개)`:`${esc(p.name)} ${S.tables[p.id]?`<button onclick="show('trade','${p.id}')">거래하기</button>`:`<button onclick="send({type:'request',to:'${p.id}'})">${S.requests.includes(p.id)?'요청 수락':'협상 요청'}</button>`}`);
 }
 let downX=null;
 cv.onpointerdown=e=>downX=e.clientX;
