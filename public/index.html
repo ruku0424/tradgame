@@ -88,7 +88,7 @@ function best(){ // 서로 이득이 가장 큰 1:1 교환
 function useBest(){const p=best(); if(!p)return; $('give').value=p[0];$('get').value=p[1];$('n').value=$('m').value=6;verdict()}
 function verdict(){
   const p=best();
-  html('verdict',`<p>남은 거래 노동력 ${S.haul} (5개당 1 사용, 라운드마다 충전)</p><p>이 교환: ${judge($('give').value,+$('n').value,$('get').value,+$('m').value)}</p><p>${p?`추천: 우리 ${p[0]} ↔ 상대 ${p[1]} (서로 이득) <button onclick="useBest()">적용</button>`:'지금은 서로 이득인 교환이 없어요.'}</p>`);
+  html('verdict',`<p>거래는 라운드당 1번: ${S.mine.traded?'우리는 완료':S.players.find(p=>p.id===to)?.traded?'상대가 완료':'가능'}</p><p>이 교환: ${judge($('give').value,+$('n').value,$('get').value,+$('m').value)}</p><p>${p?`추천: 우리 ${p[0]} ↔ 상대 ${p[1]} (서로 이득) <button onclick="useBest()">적용</button>`:'지금은 서로 이득인 교환이 없어요.'}</p>`);
 }
 for(const i of ['give','get','n','m'])$(i).addEventListener('input',()=>S&&S.tables[to]&&verdict());
 const route=mode=>send({type:'route',to,mode});
@@ -103,12 +103,12 @@ function draw(){
   const free=S.workers-m.used;
   G.forEach((g,i)=>html('w'+i,`1개에 일꾼 ${workersFor(m.table,g)}명`));
   html('mine',`<table>${head}${row('1개에 필요',need_(m.table))}${row('기술',m.tech)}${row('재고',m.stock)}</table>골드 ${m.gold} / 인구(노동력) ${S.workers}`);
-  html('labor',`남은 노동력 ${free}명 (생산은 라운드당 1번) ${m.made?'- 생산 완료':''} / 거래 노동력 ${S.haul}`);
+  html('labor',`남은 노동력 ${free}명 (생산은 여러 번 가능) / 이번 라운드 거래: ${m.traded?'완료':'가능'}`);
   html('sell','<p>팔기 (개당, 기술이 높을수록 비싸요)</p>'+G.map(g=>`<p>${g} 1개 ${1+m.tech[g]}골드 <button onclick="send({type:'sell',good:'${g}',qty:1})">1개 팔기</button><button onclick="send({type:'sell',good:'${g}',qty:${m.stock[g]}})">전부(${m.stock[g]}개)</button></p>`).join(''));
   html('upinfo',`<p>골드 ${m.gold} / 노동력 ${S.workers} (남음 ${free})</p><h2>인구</h2><p>${S.popCost?`<button onclick="send({type:'pop'})">노동력 +2 (${S.popCost}골드)</button>`:'최고 단계입니다.'}</p><h2>기술</h2><p>골드로 바로 올리거나, 거래 화면에서 더 높은 나라에게 흥정해서 살 수 있어요.</p>${G.map(g=>{const c=S.techCost[m.tech[g]];return `<p>${g} ${m.tech[g]}단계 ${c?`<button onclick="send({type:'research',good:'${g}'})">올리기 (${c}골드)</button>`:'(최고)'}</p>`}).join('')}<p>흥정으로 살 때</p><table><tr><th>다음 단계</th><th>최저가</th><th>노동력</th></tr>${S.techMin.map((p,i)=>`<tr><td>${i+1}</td><td>${p}골드</td><td>${S.techWork[i]}명</td></tr>`).join('')}</table>`);
   const others=S.players.filter(p=>p.id!==S.me);
   const mark=id=>(S.offers.some(o=>(o.from===id||o.to===id)&&(o.by||o.from)===id)?' 새 제안!':'')+(S.chats.filter(c=>c.from===id).length>(seen[id]||0)?' 새 대화!':'');
-  html('list','<table><tr><th>나라</th><th>세트</th><th>골드</th><th></th></tr>'+S.players.map(p=>`<tr><td>${esc(p.name)}<br><small>${p.region}</small></td><td>${p.sets}</td><td>${p.gold}</td><td>${p.id===S.me?'우리':S.tables[p.id]?`<button onclick="show('trade','${p.id}')">거래하기</button><br><small>${mark(p.id)}</small>`:`<button onclick="send({type:'request',to:'${p.id}'})">${S.requests.includes(p.id)?'요청 수락':'협상 요청'}</button>`}</td></tr>`).join('')+'</table>'+(others.length?'':'<p>아직 다른 유저가 없어요. 친구에게 이 주소를 보내 주세요.<br>'+esc(location.href)+'</p>'));
+  html('list','<table><tr><th>나라</th><th>세트</th><th>골드</th><th></th></tr>'+S.players.map(p=>`<tr><td>${esc(p.name)}<br><small>${p.region}</small></td><td>${p.sets}${p.traded?'<br><small>거래 완료</small>':''}</td><td>${p.gold}</td><td>${p.id===S.me?'우리':S.tables[p.id]?`<button onclick="show('trade','${p.id}')">거래하기</button><br><small>${mark(p.id)}</small>`:`<button onclick="send({type:'request',to:'${p.id}'})">${S.requests.includes(p.id)?'요청 수락':'협상 요청'}</button>`}</td></tr>`).join('')+'</table>'+(others.length?'':'<p>아직 다른 유저가 없어요. 친구에게 이 주소를 보내 주세요.<br>'+esc(location.href)+'</p>'));
   for(const s of S.ships)if(!done.has(s.id)){done.add(s.id);moving.push({...s});if(s.from===S.me||s.to===S.me)$('msg').textContent='무역품이 이동했어요. 우리 나라 지도에서 확인하세요.'}
   if(mode_==='trade'&&S.tables[to])verdict();
   if(mode_==='trade'&&!S.tables[to])mode_='home';
