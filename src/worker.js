@@ -10,6 +10,8 @@ function baseTech(table, main) { // 자원이 부족한 시드일수록 가진 �
   const bonus = sum <= 6 ? 2 : sum <= 7 ? 1 : 0;
   return Object.fromEntries(GOODS.map(g => [g, g === main ? 2 + bonus : 0]));
 }
+const haul = p => Math.floor(workers(p) / 2); // 라운드당 거래 노동력
+const TECH_COST = [10, 25, 60, 150]; // 골드로 직접 올리는 비용 (1~4단계)
 const online = p => !!p && now() - p.seen < ONLINE;
 const MODES = { "배": [6, 20], "비행기": [20, 100000], "차": [2, 10], "철도": [0, 100000] }; // [운송비, 최대 상자]
 const BUILD = { "차": 20, "철도": 60 };
@@ -97,6 +99,13 @@ function act(S, d) {
     need(mine.gold >= cost, "골드가 부족합니다.");
     mine.gold -= cost;
     mine.pop++;
+  } else if (d.type === "research") {
+    need(GOODS.includes(d.good), "항목을 확인해 주세요.");
+    const cost = TECH_COST[mine.tech[d.good]];
+    need(cost, "이 기술은 최고 단계입니다.");
+    need(mine.gold >= cost, "골드가 부족합니다.");
+    mine.gold -= cost;
+    mine.tech[d.good]++;
   } else if (d.type === "sell") {
     need(GOODS.includes(d.good), "항목을 확인해 주세요.");
     need(mine.stock[d.good] >= 5, "5상자부터 팔 수 있습니다.");
@@ -171,6 +180,9 @@ function act(S, d) {
         need(a.stock[o.give] >= o.n, "제안한 나라의 재고가 부족합니다.");
         need(b.stock[o.get] >= o.m, "받는 나라의 재고가 부족합니다.");
         need(Math.max(o.n, o.m) <= max, `${o.mode}은(는) 한 번에 ${max}상자까지입니다.`);
+        const use = Math.ceil(Math.max(o.n, o.m) / 5); // 5상자당 1
+        need([a, b].every(p => haul(p) - (p.traded ?? 0) >= use), `거래 노동력이 두 나라 모두 ${use} 필요합니다. 다음 라운드에 채워집니다.`);
+        a.traded = (a.traded ?? 0) + use; b.traded = (b.traded ?? 0) + use;
         a.stock[o.give] += -o.n; b.stock[o.give] += o.n; // 바로 도착
         b.stock[o.get] -= o.m; a.stock[o.get] += o.m;
         for (const [from, to, good, qty] of [[o.from, me, o.give, o.n], [me, o.from, o.get, o.m]])
@@ -190,7 +202,7 @@ function tick(S) { // 바뀐 것이 있으면 true
     changed = true;
     S.round++;
     S.until = now() + ROUND;
-    for (const p of Object.values(S.players)) { p.made = false; p.used = 0; p.gold += 20; }
+    for (const p of Object.values(S.players)) { p.made = false; p.used = 0; p.traded = 0; p.gold += 20; }
   }
   S.ships = S.ships.filter(s => now() - s.at < 12);
   return changed;
@@ -203,8 +215,8 @@ function view(S, token) {
   const { token: _, ...mine } = P[me];
   const mineOnly = list => list.filter(x => x.from === me || x.to === me);
   return {
-    me, mine, workers: workers(P[me]), popCost: POP_COST[P[me].pop] ?? null,
-    techMin: TECH_MIN, techWork: TECH_WORK,
+    me, mine, workers: workers(P[me]), haul: haul(P[me]) - (P[me].traded ?? 0), popCost: POP_COST[P[me].pop] ?? null,
+    techCost: TECH_COST, techMin: TECH_MIN, techWork: TECH_WORK,
     techs: Object.fromEntries(partners.map(i => [i, P[i].tech])), round: S.round, left: Math.max(0, Math.floor(S.until - now())),
     players: Object.entries(P).filter(([, p]) => online(p)).map(([id, p]) => ({ id, name: p.name, region: p.region, gold: p.gold, pop: p.pop, tech: p.tech,
       sets: Math.min(...Object.values(p.stock)) })).sort((a, b) => b.sets - a.sets || b.gold - a.gold),
