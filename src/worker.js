@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-const GOODS = ["쌀", "옷", "석유"], WORKERS = 10, ROUND = 90;
+const GOODS = ["쌀", "옷", "석유"], WORKERS = 10, ROUND = 40;
 const ONLINE = 30, FORGET = 600; // 초: 접속 표시 기준, 기록 삭제 기준
 const POP_COST = [10, 20, 45, 90, 180, 360];  // 인구 단계별 골드
 const TECH_MIN = [5, 10, 30, 70], TECH_WORK = [0, 0, 3, 6]; // 기술 1~4단계 최저가, 노동력
