@@ -1,21 +1,22 @@
 import { DurableObject } from "cloudflare:workers";
 
-const GOODS = ["쌀", "옷", "기계", "석유"], WORKERS = 10, ROUND = 90;
+const GOODS = ["쌀", "옷", "석유"], WORKERS = 10, ROUND = 90;
 const ONLINE = 30, FORGET = 600; // 초: 접속 표시 기준, 기록 삭제 기준
 const POP_COST = [10, 20, 45, 90, 180, 360];  // 인구 단계별 골드
 const TECH_MIN = [5, 10, 30, 70], TECH_WORK = [0, 0, 3, 6]; // 기술 1~4단계 최저가, 노동력
 const workers = p => WORKERS + 2 * p.pop;
 function baseTech(table, main) { // 자원이 부족한 시드일수록 가진 기술이 높음
   const sum = GOODS.reduce((s, g) => s + table[g], 0);
-  const bonus = sum <= 6 ? 2 : sum <= 7 ? 1 : 0;
+  const bonus = sum <= 5 ? 2 : sum <= 6 ? 1 : 0;
   return Object.fromEntries(GOODS.map(g => [g, g === main ? 2 + bonus : 0]));
 }
 const haul = p => Math.floor(workers(p) / 2); // 라운드당 거래 노동력
 const TECH_COST = [10, 25, 60, 150]; // 골드로 직접 올리는 비용 (1~4단계)
+const costOf = (p, g) => 4 - p.table[g]; // 1개에 필요한 일꾼 (특산품 1명)
 const online = p => !!p && now() - p.seen < ONLINE;
 const MODES = { "배": [6, 20], "비행기": [20, 100000], "차": [2, 10], "철도": [0, 100000] }; // [운송비, 최대 상자]
 const BUILD = { "차": 20, "철도": 60 };
-const REGIONS = { "평야": "쌀", "방직 도시": "옷", "공업 지대": "기계", "사막 유전": "석유" };
+const REGIONS = { "평야": "쌀", "방직 도시": "옷", "사막 유전": "석유" };
 
 const need = (ok, msg) => { if (!ok) throw new Error("!" + msg); };
 const has = (o, k) => Object.hasOwn(o, k);
@@ -49,7 +50,7 @@ function addCountry(S, name, seed) {
     stock[g] = g === main ? 3 : 0;
   }
   const token = crypto.randomUUID();
-  S.players[++S.next] = { v: 2, token, name, seen: now(), region, gold: 60, made: false, table, stock,
+  S.players[++S.next] = { v: 3, token, name, seen: now(), region, gold: 60, made: false, table, stock,
                           pop: 0, used: 0, tech: baseTech(table, main) };
   return token;
 }
@@ -87,11 +88,12 @@ function act(S, d) {
   const mine = P[me], other = String(d.to);
 
   if (d.type === "produce") {
-    const alloc = GOODS.map(g => num(d.alloc?.[g] ?? 0, 0));
+    const alloc = GOODS.map(g => num(d.count?.[g] ?? 0, 0));
+    const labor = GOODS.reduce((s, g, i) => s + alloc[i] * costOf(mine, g), 0);
     need(!mine.made, "이번 라운드는 이미 생산했습니다.");
-    need(alloc.reduce((a, b) => a + b) <= workers(mine) - mine.used, `남은 노동력은 ${workers(mine) - mine.used}명입니다.`);
-    mine.used += alloc.reduce((a, b) => a + b);
-    GOODS.forEach((g, i) => mine.stock[g] += alloc[i] * mine.table[g]);
+    need(labor <= workers(mine) - mine.used, `남은 노동력은 ${workers(mine) - mine.used}명입니다.`);
+    mine.used += labor;
+    GOODS.forEach((g, i) => mine.stock[g] += alloc[i]);
     mine.made = true;
   } else if (d.type === "pop") {
     const cost = POP_COST[mine.pop];
@@ -108,9 +110,10 @@ function act(S, d) {
     mine.tech[d.good]++;
   } else if (d.type === "sell") {
     need(GOODS.includes(d.good), "항목을 확인해 주세요.");
-    need(mine.stock[d.good] >= 5, "5상자부터 팔 수 있습니다.");
-    mine.stock[d.good] -= 5;
-    mine.gold += 1 + mine.tech[d.good];
+    const qty = num(d.qty, 1);
+    need(mine.stock[d.good] >= qty, "재고가 부족합니다.");
+    mine.stock[d.good] -= qty;
+    mine.gold += qty * (1 + mine.tech[d.good]);
   } else if (d.type === "request") {
     need(has(P, other) && other !== me && online(P[other]), "접속 중인 상대를 골라 주세요.");
     const back = S.requests.findIndex(([a, b]) => a === other && b === me);
@@ -179,8 +182,8 @@ function act(S, d) {
       } else {
         need(a.stock[o.give] >= o.n, "제안한 나라의 재고가 부족합니다.");
         need(b.stock[o.get] >= o.m, "받는 나라의 재고가 부족합니다.");
-        need(Math.max(o.n, o.m) <= max, `${o.mode}은(는) 한 번에 ${max}상자까지입니다.`);
-        const use = Math.ceil(Math.max(o.n, o.m) / 5); // 5상자당 1
+        need(Math.max(o.n, o.m) <= max, `${o.mode}은(는) 한 번에 ${max}개까지입니다.`);
+        const use = Math.ceil(Math.max(o.n, o.m) / 5); // 5개당 1
         need([a, b].every(p => haul(p) - (p.traded ?? 0) >= use), `거래 노동력이 두 나라 모두 ${use} 필요합니다. 다음 라운드에 채워집니다.`);
         a.traded = (a.traded ?? 0) + use; b.traded = (b.traded ?? 0) + use;
         a.stock[o.give] += -o.n; b.stock[o.give] += o.n; // 바로 도착
@@ -253,13 +256,18 @@ export class Room extends DurableObject { // 방 하나 = 객체 하나
     }
     // 예전에 저장된 AI 나라는 지웁니다
     let changed = remove(S, Object.keys(S.players).filter(i => S.players[i].ai));
-    for (const [id, p] of Object.entries(S.players)) if (p.v !== 2) { // 상자 단위로 변환
+    for (const [id, p] of Object.entries(S.players)) if (!(p.v >= 2)) { // 상자 단위로 변환
       for (const s of S.ships) if (s.to === id) p.stock[s.good] += s.qty;
       for (const g of GOODS) {
         p.table[g] = g === REGIONS[p.region] ? 3 : p.table[g] >= 4 ? 2 : 1;
         p.stock[g] = Math.floor(p.stock[g] / 10);
       }
       p.v = 2; S.offers = {}; S.ships = S.ships.filter(s => s.to !== id); changed = true;
+    }
+    for (const p of Object.values(S.players)) if (p.v !== 3) { // 기계 삭제
+      if (!REGIONS[p.region]) { p.region = "평야"; p.table["쌀"] = 3; }
+      for (const o of [p.table, p.stock, p.tech]) if (o) delete o["기계"];
+      p.v = 3; S.offers = {}; S.ships = []; changed = true;
     }
     for (const p of Object.values(S.players)) if (!p.tech) { // 예전 데이터 보정
       Object.assign(p, { pop: 0, used: 0, tech: baseTech(p.table, REGIONS[p.region]) });
